@@ -190,6 +190,13 @@ local function make_window(workspace, domain, cwd)
   return window
 end
 fake.mux = {
+  get_workspace_names = function()
+    local names = {}
+    for _, window in ipairs(windows) do
+      names[#names + 1] = window:get_workspace()
+    end
+    return names
+  end,
   all_windows = function()
     if connection_window then
       local temporary = connection_window
@@ -500,6 +507,49 @@ for _, suffix in ipairs({ "", ".bak" }) do
     assert(workspace.workspace ~= "renamed-durable", "deletion left a restorable snapshot")
   end
 end
+recovery_opts.ensure_default_workspace = true
+recovery_opts.agent_resume = { codex = { "/bin/sh", state_dir .. "/agent" } }
+recovery_opts.agent_resume_require_process = { codex = true }
+windows = { make_window("codex-project", "local", "/fixture") }
+active = "codex-project"
+local verified = false
+package.loaded["sysinit.pkg.ui.panes"].facts = function()
+  return { agent = "codex", live_agent = verified and "codex" or nil, thread_id = "codex-thread" }
+end
+assert(recovery.save())
+local stale = read_snapshot()
+assert(not stale.workspaces[1].window_states[1].tabs[1].pane_tree.resume, "unverified Codex was saved for resume")
+local legacy = stale.workspaces[1].window_states[1].tabs[1].pane_tree
+legacy.resume, legacy.thread_id = "codex", "legacy-thread"
+file = assert(io.open(state_dir .. "/session.json", "w"))
+file:write(native.json_encode(stale))
+file:close()
+recovery.setup_mux(recovery_opts)
+windows, attached, timers = {}, false, {}
+events["mux-startup"]()
+assert(#windows == 2 and windows[2]:get_workspace() == "default", "startup did not create default")
+assert(not windows[1].selected.selected.spawn_args, "startup resumed Codex from a legacy snapshot")
+verified = true
+assert(recovery.save())
+windows, attached, timers = {}, false, {}
+events["mux-startup"]()
+local command = assert(windows[1].selected.selected.spawn_args, "startup did not resume verified Codex")
+ok, stdout = native.run_child_process(command)
+assert(ok and stdout == "AGENT:codex-thread\nSHELL", stdout)
+assert(#windows == 2, "startup duplicated the restored default workspace")
+table.remove(windows, 2)
+local tick = assert(table.remove(timers, 1))[2]
+tick()
+assert(#windows == 2 and windows[2]:get_workspace() == "default", "closing default did not recreate it")
+local default_pane = windows[2].selected.selected
+assert(default_pane.cwd == fake.home_dir and not default_pane.spawn_args, "default did not start a fresh shell")
+assert(active == "codex-project", "recreating default changed the active workspace")
+assert(table.remove(timers, 1))[2]()
+assert(#windows == 2 and windows[2].selected.selected == default_pane, "the mux duplicated default")
+windows, attached = {}, false
+assert(recovery.restore("codex-project"))
+assert(not windows[1].selected.selected.spawn_args, "restoring a saved layout relaunched Codex")
+
 windows, attached = {}, false
 local marker = assert(io.open(state_dir .. "/passed", "w"))
 marker:write("passed")

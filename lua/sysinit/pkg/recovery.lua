@@ -37,9 +37,15 @@ local function annotate_tree(node, panes)
     if ok and facts and facts.process_observable and not facts.live_agent then
       agent = nil
     end
-    if agent and (settings.agent_resume or {})[agent] then
+    local require_live = agent and (settings.agent_resume_require_process or {})[agent]
+    if
+      agent
+      and (settings.agent_resume or {})[agent]
+      and (not require_live or (facts.live_agent == agent and facts.thread_id))
+    then
       node.resume = agent
       node.thread_id = facts.thread_id
+      node.resume_live = require_live and true or nil
     elseif (settings.scrollback_lines or 0) > 0 then
       local alt_ok, alt = pcall(function()
         return pane:is_alt_screen_active()
@@ -88,7 +94,14 @@ local function restore_pane(node)
   end
 end
 
-local function resume_args(node)
+local function resume_args(node, startup)
+  if
+    node.resume
+    and (settings.agent_resume_require_process or {})[node.resume]
+    and (not startup or node.resume_live ~= true or not node.thread_id)
+  then
+    return nil
+  end
   local command = node.resume and (settings.agent_resume or {})[node.resume]
   if type(command) ~= "table" or #command == 0 then
     return nil
@@ -360,8 +373,8 @@ read_session = function(path)
   return state
 end
 
-local function prepare_tree(node, unavailable)
-  node.args = resume_args(node)
+local function prepare_tree(node, unavailable, startup)
+  node.args = resume_args(node, startup)
   node.domain = domain_name(node.domain)
   if unavailable[node.domain] then
     return false
@@ -373,8 +386,8 @@ local function prepare_tree(node, unavailable)
       node.cwd = wezterm.home_dir
     end
   end
-  return (not node.right or prepare_tree(node.right, unavailable))
-    and (not node.bottom or prepare_tree(node.bottom, unavailable))
+  return (not node.right or prepare_tree(node.right, unavailable, startup))
+    and (not node.bottom or prepare_tree(node.bottom, unavailable, startup))
 end
 
 local function restore_float(tab, saved)
@@ -395,7 +408,7 @@ local function restore_float(tab, saved)
 end
 
 -- A fresh restore spawns into domains that still hold panes; a fork needs that.
-local function restore_state(state, selected_workspace, fresh)
+local function restore_state(state, selected_workspace, fresh, startup)
   local explicit = type(selected_workspace) == "string"
   local selected = {}
   for _, workspace in ipairs(state.workspaces) do
@@ -459,7 +472,7 @@ local function restore_state(state, selected_workspace, fresh)
         local restorable = true
         for _, window in ipairs(workspace.window_states) do
           for _, tab in ipairs(window.tabs) do
-            restorable = prepare_tree(tab.pane_tree, unavailable) and restorable
+            restorable = prepare_tree(tab.pane_tree, unavailable, startup) and restorable
             if tab.floating then
               tab.floating.domain = domain_name(tab.floating.domain)
               if unavailable[tab.floating.domain] then
@@ -482,7 +495,7 @@ local function restore_state(state, selected_workspace, fresh)
             for _, saved_tab in ipairs(saved_window.tabs) do
               local root = saved_tab.pane_tree
               local name = domain_name(root.domain)
-              if (fresh or not retained[name]) and prepare_tree(root, unavailable) then
+              if (fresh or not retained[name]) and prepare_tree(root, unavailable, startup) then
                 local tab, pane
                 if window then
                   tab, pane = window:spawn_tab({ cwd = root.cwd, domain = { DomainName = name }, args = root.args })
@@ -534,13 +547,13 @@ local function restore_state(state, selected_workspace, fresh)
   return ok
 end
 
-function M.restore(selected_workspace, fresh)
+function M.restore(selected_workspace, fresh, startup)
   local path = settings.state_dir .. "/session.json"
   local state = read_session(path) or read_session(path .. ".bak")
   if not state then
     return false
   end
-  return restore_state(state, selected_workspace, fresh or false)
+  return restore_state(state, selected_workspace, fresh or false, startup)
 end
 
 local function update_snapshots(update)
@@ -624,6 +637,19 @@ function M.forget(name)
   return ok
 end
 
+local function ensure_default_workspace()
+  if not settings.ensure_default_workspace then
+    return false
+  end
+  for _, name in ipairs(wezterm.mux.get_workspace_names()) do
+    if name == "default" then
+      return false
+    end
+  end
+  wezterm.mux.spawn_window({ workspace = "default", cwd = wezterm.home_dir, domain = { DomainName = "local" } })
+  return true
+end
+
 -- The mux server owns snapshots: it restores on startup, before any GUI attaches,
 -- and saves on a timer. A config reload drops the running timer and mux-startup
 -- does not fire again, so each later evaluation restarts the chain itself; the
@@ -653,7 +679,7 @@ function M.setup_mux(opts)
         requested:close()
         os.remove(request)
       end
-      if requested or elapsed >= (settings.interval or 60) then
+      if ensure_default_workspace() or requested or elapsed >= (settings.interval or 60) then
         elapsed = 0
         M.save()
       end
@@ -667,7 +693,8 @@ function M.setup_mux(opts)
     start_saving()
   end
   wezterm.on("mux-startup", function()
-    M.restore()
+    M.restore(nil, false, true)
+    ensure_default_workspace()
     wezterm.GLOBAL.recovery_mux_started = true
     start_saving()
   end)
