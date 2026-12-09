@@ -1,0 +1,22 @@
+checks/recovery_native.lua
+  s_7ae5fca2c993c2::t_12f58235fb7372 193-199,510-513,515-552
+  s_7ae5fca2c993c2::t_87845f100e75cd 514
+lua/sysinit/pkg/recovery.lua
+  s_7ae5fca2c993c2::t_4fa7a3882befa5 40-45,48,97-104,376-377,389-390,411,475,498,550,556,640-652,682,696-697
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cb1f96771e5a5fe8154599db633c2e4eba74491f",
+  "prompts": {},
+  "sessions": {
+    "s_7ae5fca2c993c2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25b9f-330b-7f30-ba29-50a5cf6b36fe",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Roshan Bhatia <rshnbhatia@gmail.com>"
+    }
+  }
+}
