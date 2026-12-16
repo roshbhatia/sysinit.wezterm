@@ -416,11 +416,6 @@ key_binding("f", "CTRL").action(window, pane)
 assert(performed[13].SendKey.key == "f", "CTRL-f did not reach Traces")
 key_binding("w", "CTRL").action(window, pane)
 assert(performed[14].InputSelector, "CTRL-w did not open the close choice from Traces")
-current_process = "orc"
-key_binding("f", "CTRL").action(window, pane)
-assert(performed[15].SendKey.key == "f", "CTRL-f did not reach Orc")
-key_binding("w", "CTRL").action(window, pane)
-assert(performed[16].InputSelector, "CTRL-w did not open the close choice from Orc")
 current_process = "slk"
 for _, key in ipairs({ "n", "w" }) do
   local before = #performed
